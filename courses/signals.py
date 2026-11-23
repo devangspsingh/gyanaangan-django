@@ -64,21 +64,24 @@ def _purge_cloudflare_cache(urls):
         "Authorization": f"Bearer {api_token}",
         "Content-Type": "application/json",
     }
-    payload = {"files": list(urls)}
-
-    try:
-        response = requests.post(purge_url, json=payload, headers=headers, timeout=5)
-        res_data = response.json() if response.content else {}
-        if response.status_code == 200 and res_data.get("success"):
-            logger.info("Successfully purged Cloudflare edge cache for: %s", urls)
-        else:
-            logger.warning(
-                "Cloudflare edge purge returned status %s: %s",
-                response.status_code,
-                res_data.get("errors") or response.text,
-            )
-    except requests.RequestException as e:
-        logger.error("Failed to connect to Cloudflare Purge API: %s", str(e))
+    url_list = list(urls)
+    # Cloudflare allows up to 30 URLs per purge_cache request
+    for i in range(0, len(url_list), 30):
+        batch = url_list[i:i + 30]
+        payload = {"files": batch}
+        try:
+            response = requests.post(purge_url, json=payload, headers=headers, timeout=5)
+            res_data = response.json() if response.content else {}
+            if response.status_code == 200 and res_data.get("success"):
+                logger.info("Successfully purged Cloudflare edge cache for %d URLs", len(batch))
+            else:
+                logger.warning(
+                    "Cloudflare edge purge returned status %s: %s",
+                    response.status_code,
+                    res_data.get("errors") or response.text,
+                )
+        except requests.RequestException as e:
+            logger.error("Failed to connect to Cloudflare Purge API: %s", str(e))
 
 
 def _run_all_revalidations(paths, urls):
