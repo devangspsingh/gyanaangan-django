@@ -156,12 +156,15 @@ class ResourceViewSet(UnauthenticatedCacheMixin, viewsets.ReadOnlyModelViewSet):
         queryset = Resource.published.all()
         subject_slug = self.request.query_params.get("subject_slug", None)
         resource_type = self.request.query_params.get("resource_type", None)
+        exam_type = self.request.query_params.get("exam_type", None)
         search_term = self.request.query_params.get("search", None)
         
         if subject_slug:
             queryset = queryset.filter(subject__slug=subject_slug)
         if resource_type and resource_type != 'all': # Handle 'all' if passed from client
             queryset = queryset.filter(resource_type=resource_type)
+        if exam_type and exam_type != 'all':
+            queryset = queryset.filter(exam_type=exam_type)
 
         if search_term:
             # Assuming Resource model has a 'search_vector' field

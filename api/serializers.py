@@ -379,6 +379,7 @@ class ResourceSerializer(serializers.ModelSerializer):
     subject_name = serializers.CharField(source='subject.name', read_only=True, allow_null=True)
     subject_slug = serializers.CharField(source='subject.slug', read_only=True, allow_null=True)
     resource_type_display = serializers.CharField(source='get_resource_type_display', read_only=True)
+    exam_type_display = serializers.CharField(source='get_exam_type_display', read_only=True)
     updated_at = serializers.CharField(source='get_last_updated_at.status', read_only=True)
     # view_url will now be the direct file URL or resource link
     view_url = serializers.SerializerMethodField() 
@@ -394,12 +395,12 @@ class ResourceSerializer(serializers.ModelSerializer):
     class Meta:
         model = Resource
         fields = [
-            'id', 'name', 'slug', 'resource_type', 'resource_type_display', 'file', 'privacy',
+            'id', 'name', 'slug', 'resource_type', 'resource_type_display', 'exam_type', 'exam_type_display', 'file', 'privacy',
             'embed_link', 'resource_link', 'content', 'subject','subject_slug', 'subject_name', 'educational_year', 'educational_year_id', 'created_at', 'updated_at',
             'description', 'meta_description', 'og_image_url', 'is_saved', 'status',
             'view_url', 'download_url', 'uploaded_by_user', 'can_edit',
         ]
-        read_only_fields = ['created_at', 'updated_at', 'resource_type_display', 'is_saved', 'view_url', 'can_edit']
+        read_only_fields = ['created_at', 'updated_at', 'resource_type_display', 'exam_type_display', 'is_saved', 'view_url', 'can_edit']
 
     def get_is_saved(self, obj):
         request = self.context.get('request')
@@ -481,6 +482,7 @@ class ResourceSimpleSerializer(serializers.ModelSerializer):
     subject_name = serializers.CharField(source='subject.name', read_only=True, allow_null=True)
     subject_slug = serializers.CharField(source='subject.slug', read_only=True, allow_null=True)
     resource_type_display = serializers.CharField(source='get_resource_type_display', read_only=True)
+    exam_type_display = serializers.CharField(source='get_exam_type_display', read_only=True)
     updated_at = serializers.CharField(source='get_last_updated_at.status', read_only=True)
     # view_url will now be the direct file URL or resource link
     # view_url = serializers.SerializerMethodField() 
@@ -495,12 +497,12 @@ class ResourceSimpleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Resource
         fields = [
-            'id', 'name', 'slug', 'resource_type', 'resource_type_display',
+            'id', 'name', 'slug', 'resource_type', 'resource_type_display', 'exam_type', 'exam_type_display',
              'subject','subject_slug', 'subject_name', 'educational_year', 'educational_year_id', 'created_at', 'updated_at',
             'description', 'meta_description', 'is_saved', 'uploaded_by_user'
 
         ]
-        read_only_fields = ['created_at', 'updated_at', 'resource_type_display', 'is_saved', 'view_url']
+        read_only_fields = ['created_at', 'updated_at', 'resource_type_display', 'exam_type_display', 'is_saved', 'view_url']
 
     def get_is_saved(self, obj):
         request = self.context.get('request')

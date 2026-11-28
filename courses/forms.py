@@ -34,7 +34,7 @@ class SubjectForm(UniqueSlugForm):
 class ResourceForm(UniqueSlugForm):
     class Meta:
         model = Resource
-        fields = ['name', 'slug', 'resource_type', 'status', 'file', 'resource_link', 'embed_link', 'content', 'privacy', 'description', 'subject', 'educational_year', 'meta_description', 'keywords', 'og_image']
+        fields = ['name', 'slug', 'resource_type', 'exam_type', 'status', 'file', 'resource_link', 'embed_link', 'content', 'privacy', 'description', 'subject', 'educational_year', 'meta_description', 'keywords', 'og_image']
         widgets = {
             'file': DragAndDropFileWidget(),
             'content': CKEditorWidget(),

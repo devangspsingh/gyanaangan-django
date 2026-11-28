@@ -45,6 +45,35 @@ RESOURCE_TYPE_ALIASES = {
 }
 
 VALID_PRIVACY_VALUES = {choice[0] for choice in Resource.RESOURCE_PRIVACY_CHOICES}
+VALID_EXAM_TYPES = {choice[0]: choice[1] for choice in Resource.EXAM_TYPE_CHOICES}
+EXAM_TYPE_ALIASES = {
+    "semester": Resource.EXAM_TYPE_SEMESTER,
+    "sem": Resource.EXAM_TYPE_SEMESTER,
+    "end sem": Resource.EXAM_TYPE_SEMESTER,
+    "end-sem": Resource.EXAM_TYPE_SEMESTER,
+    "end_sem": Resource.EXAM_TYPE_SEMESTER,
+    "end semester": Resource.EXAM_TYPE_SEMESTER,
+    "university": Resource.EXAM_TYPE_SEMESTER,
+    "sessional": Resource.EXAM_TYPE_SESSIONAL,
+    "mid sem": Resource.EXAM_TYPE_SESSIONAL,
+    "mid-sem": Resource.EXAM_TYPE_SESSIONAL,
+    "mid_sem": Resource.EXAM_TYPE_SESSIONAL,
+    "internal": Resource.EXAM_TYPE_SESSIONAL,
+}
+
+
+def _normalize_exam_type(exam_type: Optional[str]) -> Optional[str]:
+    if exam_type is None or not str(exam_type).strip():
+        return None
+    key = str(exam_type).strip().lower()
+    if key in ("none", "null", "clear"):
+        return None
+    normalized = EXAM_TYPE_ALIASES.get(key)
+    if not normalized:
+        raise ValueError(
+            f"Invalid exam_type '{exam_type}'. Valid options for PYQs: {list(VALID_EXAM_TYPES.keys())}"
+        )
+    return normalized
 
 
 def _normalize_resource_type(resource_type: str) -> str:
@@ -278,6 +307,8 @@ def serialize_resource(resource: Resource, include_content: bool = False) -> Dic
         "slug": resource.slug,
         "resource_type": resource.resource_type,
         "resource_type_display": resource.get_resource_type_display(),
+        "exam_type": resource.exam_type,
+        "exam_type_display": resource.get_exam_type_display() if resource.exam_type else None,
         "status": resource.status,
         "privacy": privacy_list,
         "subject": subject_info,
@@ -356,6 +387,9 @@ def list_academic_catalog() -> Dict[str, Any]:
         "educational_years": edu_years_data,
         "valid_resource_types": [
             {"value": k, "label": v} for k, v in Resource.RESOURCE_TYPE_CHOICES
+        ],
+        "valid_exam_types": [
+            {"value": k, "label": v} for k, v in Resource.EXAM_TYPE_CHOICES
         ],
         "valid_privacy_options": [
             {"value": k, "label": v} for k, v in Resource.RESOURCE_PRIVACY_CHOICES
@@ -454,6 +488,7 @@ def list_resources(
     stream: Optional[str] = None,
     year: Optional[str] = None,
     resource_type: Optional[str] = None,
+    exam_type: Optional[str] = None,
     educational_year: Optional[str] = None,
     status: Optional[str] = "all",
     search: Optional[str] = None,
@@ -498,6 +533,11 @@ def list_resources(
 
     if resource_type:
         qs = qs.filter(resource_type=_normalize_resource_type(resource_type))
+
+    if exam_type:
+        norm_exam = _normalize_exam_type(exam_type)
+        if norm_exam:
+            qs = qs.filter(exam_type=norm_exam)
 
     if educational_year:
         ey_obj = _resolve_educational_year(educational_year)
@@ -566,6 +606,7 @@ def create_resource(
     name: str,
     subject: str,
     resource_type: str = "notes",
+    exam_type: Optional[str] = None,
     content: Optional[str] = None,
     resource_link: Optional[str] = None,
     embed_link: Optional[str] = None,
@@ -594,6 +635,7 @@ def create_resource(
         )
 
     norm_type = _normalize_resource_type(resource_type)
+    norm_exam_type = _normalize_exam_type(exam_type) if norm_type == Resource.PYQ else None
     norm_privacy = _normalize_privacy(privacy)
     norm_status = _normalize_status(status, default="draft")
     subject_obj = _resolve_subject(subject, course=course, stream=stream, year=year)
@@ -627,6 +669,7 @@ def create_resource(
         name=name.strip(),
         slug=slug,
         resource_type=norm_type,
+        exam_type=norm_exam_type,
         privacy=norm_privacy,
         content=clean_content,
         resource_link=clean_resource_link,
@@ -648,6 +691,7 @@ def update_resource(
     name: Optional[str] = None,
     subject: Optional[str] = None,
     resource_type: Optional[str] = None,
+    exam_type: Optional[str] = None,
     content: Optional[str] = None,
     resource_link: Optional[str] = None,
     embed_link: Optional[str] = None,
@@ -672,6 +716,8 @@ def update_resource(
         resource.subject = _resolve_subject(subject, course=course, stream=stream, year=year)
     if resource_type is not None:
         resource.resource_type = _normalize_resource_type(resource_type)
+    if exam_type is not None:
+        resource.exam_type = _normalize_exam_type(exam_type) if resource.resource_type == Resource.PYQ else None
     if content is not None:
         resource.content = content
     if resource_link is not None:

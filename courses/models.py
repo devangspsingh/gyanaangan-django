@@ -252,11 +252,25 @@ class Resource(SEOModel):
         ("download", "Download"),
         ("view", "View"),
     )
+    EXAM_TYPE_SEMESTER = "semester"
+    EXAM_TYPE_SESSIONAL = "sessional"
+    EXAM_TYPE_CHOICES = [
+        (EXAM_TYPE_SEMESTER, "Semester"),
+        (EXAM_TYPE_SESSIONAL, "Sessional"),
+    ]
 
     name = models.CharField(max_length=200, db_index=True)
     slug = models.SlugField(unique=True, blank=True)
     resource_type = models.CharField(
         max_length=20, choices=RESOURCE_TYPE_CHOICES, db_index=True
+    )
+    exam_type = models.CharField(
+        max_length=20,
+        choices=EXAM_TYPE_CHOICES,
+        blank=True,
+        null=True,
+        db_index=True,
+        help_text="PYQ exam category: Semester or Sessional (applicable when resource_type is PYQ)",
     )
     file = models.FileField(
         storage=PrivateMediaStorage, 
@@ -318,6 +332,8 @@ class Resource(SEOModel):
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = slugify(self.name)
+        if self.resource_type != self.PYQ:
+            self.exam_type = None
 
         super(Resource, self).save(*args, **kwargs)
         if self.pk:

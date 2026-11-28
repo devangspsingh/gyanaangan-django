@@ -398,6 +398,7 @@ def register_tools(server: MCPServer):
         stream: Optional[str] = Field(default=None, description="Optional stream ID, slug, or name (e.g. 'cs')."),
         year: Optional[str] = Field(default=None, description="Optional academic year ID, slug, or number (e.g. '4th-yr', '4')."),
         resource_type: Optional[str] = Field(default=None, description="Optional filter by type: 'notes', 'pyq', 'lab manual', 'video', 'image', or 'pdf'."),
+        exam_type: Optional[str] = Field(default=None, description="Optional PYQ sub-category filter: 'semester' or 'sessional'."),
         educational_year: Optional[str] = Field(default=None, description="Optional educational session filter (e.g. '2025-2026')."),
         status: Optional[str] = Field(default="all", description="Filter by status ('all', 'published', or 'draft'). Default is 'all'."),
         search: Optional[str] = Field(default=None, description="Keyword to search across resource name, slug, description, content, and subject."),
@@ -418,6 +419,7 @@ def register_tools(server: MCPServer):
                 stream=stream,
                 year=year,
                 resource_type=resource_type,
+                exam_type=exam_type,
                 educational_year=educational_year,
                 status=status,
                 search=search,
@@ -475,6 +477,7 @@ def register_tools(server: MCPServer):
         name: str = Field(description="Title/name of the academic resource (e.g. 'Unit 1: Introduction to Machine Learning Notes')."),
         subject: str = Field(description="Target Subject ID, slug, or exact name (call `list_subjects` first to get the exact subject ID/slug)."),
         resource_type: str = Field(default="notes", description="Exact resource type: 'notes', 'pyq', 'lab manual', 'video', 'image', or 'pdf'. Default is 'notes'."),
+        exam_type: Optional[str] = Field(default=None, description="Optional PYQ exam category (only when resource_type='pyq'): 'semester' or 'sessional'."),
         content: Optional[str] = Field(
             default=None,
             description=(
@@ -505,7 +508,7 @@ def register_tools(server: MCPServer):
         Set status='published' to publish directly live (cache & Next.js ISR auto-revalidate).
         """
         args_dict = {
-            "name": name, "subject": subject, "resource_type": resource_type,
+            "name": name, "subject": subject, "resource_type": resource_type, "exam_type": exam_type,
             "content": content, "resource_link": resource_link, "embed_link": embed_link,
             "educational_year": educational_year, "privacy": privacy, "status": status,
             "description": description, "meta_description": meta_description, "keywords": keywords,
@@ -526,6 +529,7 @@ def register_tools(server: MCPServer):
         name: Optional[str] = Field(default=None, description="New resource name/title (optional)."),
         subject: Optional[str] = Field(default=None, description="Move resource to another Subject ID, slug, or name (optional)."),
         resource_type: Optional[str] = Field(default=None, description="Change resource type: 'notes', 'pyq', 'lab manual', 'video', 'image', or 'pdf' (optional)."),
+        exam_type: Optional[str] = Field(default=None, description="Change PYQ exam category: 'semester', 'sessional', or '' to clear (optional, applies when resource_type='pyq')."),
         content: Optional[str] = Field(
             default=None,
             description=(
@@ -552,7 +556,7 @@ def register_tools(server: MCPServer):
         """
         args_dict = {
             "identifier": identifier, "name": name, "subject": subject,
-            "resource_type": resource_type, "content": content,
+            "resource_type": resource_type, "exam_type": exam_type, "content": content,
             "resource_link": resource_link, "embed_link": embed_link,
             "educational_year": educational_year, "privacy": privacy, "status": status,
             "description": description, "meta_description": meta_description, "keywords": keywords,

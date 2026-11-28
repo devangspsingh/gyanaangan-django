@@ -340,9 +340,9 @@ class SubjectAdmin(BaseModelAdmin):
 @admin.register(Resource)
 class ResourceAdmin(BaseModelAdmin):
     form = ResourceForm
-    list_display = ["name", "resource_type", "slug", "status", "educational_year", "uploaded_by", "created_at", "updated_at"]
-    list_filter = ["status", "resource_type", "educational_year", "subject__stream__courses", "subject__years", "subject__stream", "subject", "created_at", "updated_at"]
-    search_fields = ["name", "resource_type", "slug", "uploaded_by__username", "uploaded_by__email"]
+    list_display = ["name", "resource_type", "exam_type", "slug", "status", "educational_year", "uploaded_by", "created_at", "updated_at"]
+    list_filter = ["status", "resource_type", "exam_type", "educational_year", "subject__stream__courses", "subject__years", "subject__stream", "subject", "created_at", "updated_at"]
+    search_fields = ["name", "resource_type", "exam_type", "slug", "uploaded_by__username", "uploaded_by__email"]
     autocomplete_fields = ["uploaded_by"]
     ordering = ["-created_at", "-updated_at"]
     actions = [
@@ -356,7 +356,7 @@ class ResourceAdmin(BaseModelAdmin):
     
     
     fieldsets = (
-        (None, {"fields": ("name", "slug", "resource_type", "status")}),
+        (None, {"fields": ("name", "slug", "resource_type", "exam_type", "status")}),
         (
             "Resource Content",
             {
