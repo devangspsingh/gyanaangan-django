@@ -20,7 +20,7 @@ mcp_server = MCPServer(
         "- BLOG POSTS (`list_blog_posts`, `get_blog_post`, `create_blog_post`, `update_blog_post`, `append_to_blog_post`, "
         "`publish_blog_post`, `revert_to_draft`, `delete_blog_post`, `list_categories`, `create_category`, `get_blog_stats`): "
         "Editorial articles, guides, announcements, and news published at /blog/<slug>.\n"
-        "- ACADEMIC RESOURCES (`list_academic_catalog`, `list_subjects`, `list_resources`, `get_resource`, `create_resource`, "
+        "- ACADEMIC RESOURCES (`list_academic_catalog`, `list_subjects`, `list_resources`, `get_resource`, `extract_resource_pdf_text`, `create_resource`, "
         "`update_resource`, `append_to_resource_content`, `publish_resource`, `unpublish_resource`, `delete_resource`): "
         "Course study materials (Notes, PYQs, Lab Manuals, Videos, Images, PDFs, Rich-Text HTML study guides) linked to a "
         "specific Subject under a Course -> Stream -> Year (e.g. B.Tech -> Computer Science -> 4th Year -> Machine Learning), "

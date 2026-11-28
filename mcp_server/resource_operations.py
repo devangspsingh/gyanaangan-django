@@ -1,6 +1,8 @@
+import io
 import os
 import re
 from typing import Optional, List, Dict, Any
+import requests
 from django.utils.text import slugify
 from django.db.models import Q, Count
 
@@ -16,6 +18,7 @@ from courses.models import (
 from .blog_operations import get_default_author
 
 FRONTEND_SITE_URL = os.getenv("FRONTEND_SITE_URL", "https://gyanaangan.in").rstrip("/")
+API_BASE_URL = os.getenv("API_BASE_URL", "https://api.gyanaangan.in").rstrip("/")
 
 VALID_RESOURCE_TYPES = {choice[0]: choice[1] for choice in Resource.RESOURCE_TYPE_CHOICES}
 RESOURCE_TYPE_ALIASES = {
@@ -231,6 +234,20 @@ def _get_resource_urls(resource: Resource) -> Dict[str, Any]:
     }
 
 
+def _resolve_file_url(file_field) -> Optional[str]:
+    if not file_field:
+        return None
+    try:
+        url = file_field.url
+        if not url:
+            return None
+        if url.startswith("http://") or url.startswith("https://"):
+            return url
+        return f"{API_BASE_URL}{url}"
+    except Exception:
+        return None
+
+
 def serialize_resource(resource: Resource, include_content: bool = False) -> Dict[str, Any]:
     urls = _get_resource_urls(resource)
     subject = resource.subject
@@ -245,6 +262,8 @@ def serialize_resource(resource: Resource, include_content: bool = False) -> Dic
         }
 
     privacy_list = list(resource.privacy) if resource.privacy else []
+    file_url = _resolve_file_url(resource.file)
+    original_file_url = _resolve_file_url(resource.original_file)
 
     data = {
         "id": resource.id,
@@ -264,6 +283,9 @@ def serialize_resource(resource: Resource, include_content: bool = False) -> Dic
         ),
         "has_content": bool(resource.content and resource.content.strip()),
         "has_file": bool(resource.file),
+        "file_name": os.path.basename(resource.file.name) if resource.file and resource.file.name else None,
+        "file_url": file_url,
+        "original_file_url": original_file_url,
         "resource_link": resource.resource_link,
         "embed_link": resource.embed_link,
         "description": resource.description or "",
@@ -723,6 +745,134 @@ def delete_resource(identifier: str) -> bool:
         return False
     resource.delete()
     return True
+
+
+def extract_resource_pdf_text(
+    identifier: str,
+    start_page: int = 1,
+    end_page: Optional[int] = None,
+    max_chars: int = 30000,
+) -> Optional[Dict[str, Any]]:
+    """
+    Extracts text from a resource's PDF file (preferring unwatermarked original_file,
+    then file, then external resource_link) using pypdf, and also returns the direct
+    presigned file URLs in case the PDF is scanned/image-only and requires OCR.
+    """
+    from pypdf import PdfReader
+
+    resource = _find_resource(identifier)
+    if not resource:
+        return None
+
+    file_url = _resolve_file_url(resource.file)
+    original_file_url = _resolve_file_url(resource.original_file)
+    pdf_bytes = None
+    source_used = None
+
+    # Prefer original_file (unwatermarked), fallback to file, then external resource_link
+    if resource.original_file:
+        try:
+            with resource.original_file.open("rb") as f:
+                pdf_bytes = f.read()
+            source_used = "original_file"
+        except Exception:
+            pdf_bytes = None
+
+    if pdf_bytes is None and resource.file:
+        try:
+            with resource.file.open("rb") as f:
+                pdf_bytes = f.read()
+            source_used = "file"
+        except Exception:
+            pdf_bytes = None
+
+    if pdf_bytes is None and resource.resource_link:
+        try:
+            resp = requests.get(resource.resource_link, timeout=20)
+            resp.raise_for_status()
+            pdf_bytes = resp.content
+            source_used = "resource_link"
+        except Exception as e:
+            return {
+                "error": f"Failed to download external resource_link: {str(e)}",
+                "id": resource.id,
+                "name": resource.name,
+                "slug": resource.slug,
+                "file_url": file_url,
+                "original_file_url": original_file_url,
+                "resource_link": resource.resource_link,
+            }
+
+    if not pdf_bytes:
+        return {
+            "error": "This resource has no attached PDF file or downloadable resource_link.",
+            "id": resource.id,
+            "name": resource.name,
+            "slug": resource.slug,
+            "has_content": bool(resource.content and resource.content.strip()),
+        }
+
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+    except Exception as e:
+        return {
+            "error": f"Attached file could not be parsed as a PDF: {str(e)}",
+            "id": resource.id,
+            "name": resource.name,
+            "slug": resource.slug,
+            "file_url": file_url,
+            "original_file_url": original_file_url,
+        }
+
+    total_pages = len(reader.pages)
+    start_idx = max(1, start_page)
+    default_end = min(total_pages, start_idx + 19)  # Up to 20 pages per call by default
+    end_idx = min(total_pages, end_page if end_page is not None else default_end)
+    if end_idx < start_idx and total_pages > 0:
+        end_idx = start_idx
+
+    chunks = []
+    total_chars = 0
+    truncated = False
+    for page_num in range(start_idx, end_idx + 1):
+        try:
+            page_text = (reader.pages[page_num - 1].extract_text() or "").strip()
+        except Exception:
+            page_text = ""
+        block = f"--- Page {page_num} ---\n{page_text}"
+        if total_chars + len(block) > max_chars:
+            remaining = max(0, max_chars - total_chars)
+            if remaining > 0:
+                chunks.append(block[:remaining])
+            truncated = True
+            break
+        chunks.append(block)
+        total_chars += len(block)
+
+    combined_text = "\n\n".join(chunks)
+    meaningful_chars = len(re.sub(r"--- Page \d+ ---|\s+", "", combined_text))
+    is_scanned_pdf = total_pages > 0 and meaningful_chars < 40
+
+    return {
+        "id": resource.id,
+        "name": resource.name,
+        "slug": resource.slug,
+        "source_used": source_used,
+        "file_url": file_url,
+        "original_file_url": original_file_url,
+        "resource_link": resource.resource_link,
+        "total_pages": total_pages,
+        "page_range": [start_idx, end_idx] if total_pages > 0 else [],
+        "truncated": truncated,
+        "is_scanned_pdf": is_scanned_pdf,
+        "note": (
+            "Little or no selectable text was extracted; this PDF appears to be scanned/image-based. "
+            "Use file_url or original_file_url for vision/OCR."
+            if is_scanned_pdf
+            else None
+        ),
+        "extracted_text": combined_text,
+    }
 
 
 def get_resource_stats() -> Dict[str, Any]:

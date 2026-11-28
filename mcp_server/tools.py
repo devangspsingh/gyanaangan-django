@@ -385,7 +385,7 @@ def register_tools(server: MCPServer):
     async def get_resource(
         identifier: str = Field(description="The academic resource ID (e.g. '120') or slug.")
     ) -> Dict[str, Any]:
-        """Retrieve full details of a specific academic resource including its entire rich-text HTML content, subject, and live URLs.
+        """Retrieve full details of a specific academic resource including its rich-text HTML content, presigned PDF `file_url`/`original_file_url`, subject, and live URLs.
 
         (For academic resources only — use `get_blog_post` for blog posts.)
         """
@@ -395,6 +395,31 @@ def register_tools(server: MCPServer):
         if not resource:
             return {"error": f"Resource '{identifier}' not found."}
         return resource
+
+    @server.tool()
+    async def extract_resource_pdf_text(
+        identifier: str = Field(description="The academic resource ID (e.g. '120') or slug."),
+        start_page: int = Field(default=1, description="1-indexed start page to extract (default 1)."),
+        end_page: Optional[int] = Field(default=None, description="Optional 1-indexed end page (defaults to up to 20 pages from start_page)."),
+        max_chars: int = Field(default=30000, description="Maximum characters to return (default 30000).")
+    ) -> Dict[str, Any]:
+        """Extract selectable text directly from an academic resource's attached PDF (and return presigned `file_url`/`original_file_url`).
+
+        Use this to read PDF notes/PYQs directly from GyanAangan storage. If the PDF is scanned/image-based (`is_scanned_pdf: true`),
+        use the returned `original_file_url` or `file_url` for OCR.
+        """
+        try:
+            res = await sync_to_async(resource_operations.extract_resource_pdf_text)(
+                identifier=identifier,
+                start_page=start_page,
+                end_page=end_page,
+                max_chars=max_chars,
+            )
+            if not res:
+                return {"error": f"Resource '{identifier}' not found."}
+            return res
+        except Exception as e:
+            return {"error": f"Failed to extract PDF text: {str(e)}"}
 
     @server.tool()
     async def create_resource(
