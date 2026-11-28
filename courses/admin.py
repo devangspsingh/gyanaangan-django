@@ -215,6 +215,24 @@ make_published.short_description = _("Mark selected items as published")
 make_draft.short_description = _("Mark selected items as draft")
 
 
+def mark_as_semester_pyq(modeladmin, request, queryset):
+    from api.cache_utils import bump_cache_version
+    updated = queryset.update(resource_type=Resource.PYQ, exam_type=Resource.EXAM_TYPE_SEMESTER)
+    bump_cache_version("resources")
+    modeladmin.message_user(request, f"Marked {updated} resource(s) as Semester PYQ.")
+
+
+def mark_as_sessional_pyq(modeladmin, request, queryset):
+    from api.cache_utils import bump_cache_version
+    updated = queryset.update(resource_type=Resource.PYQ, exam_type=Resource.EXAM_TYPE_SESSIONAL)
+    bump_cache_version("resources")
+    modeladmin.message_user(request, f"Marked {updated} resource(s) as Sessional PYQ.")
+
+
+mark_as_semester_pyq.short_description = _("Mark selected as Semester PYQ")
+mark_as_sessional_pyq.short_description = _("Mark selected as Sessional PYQ")
+
+
 class BaseModelAdmin(admin.ModelAdmin):
     list_display = ["id", "name", "status", "created_at", "updated_at"]  # Added created_at and updated_at
     list_filter = ["status", "created_at", "updated_at"]  # Added created_at and updated_at filters
@@ -348,6 +366,8 @@ class ResourceAdmin(BaseModelAdmin):
     actions = [
         make_published,
         make_draft,
+        mark_as_semester_pyq,
+        mark_as_sessional_pyq,
         assign_credit_to_resources,
         # add_pdf_watermark,  # Add text watermark action
         # add_logo_watermark,  # Add logo watermark action
