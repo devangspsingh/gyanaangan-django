@@ -2,10 +2,10 @@ from typing import Optional, List, Dict, Any
 from pydantic import Field
 from asgiref.sync import sync_to_async
 from mcp.server.mcpserver import MCPServer
-from . import blog_operations, analytics_operations
+from . import blog_operations, analytics_operations, resource_operations
 
 def register_tools(server: MCPServer):
-    """Register all blog management tools on the MCPServer instance."""
+    """Register all blog, academic resource, and analytics tools on the MCPServer instance."""
 
     @server.tool()
     async def list_blog_posts(
@@ -303,4 +303,273 @@ def register_tools(server: MCPServer):
         return await sync_to_async(analytics_operations.get_resource_views_analytics)(
             slug=slug, resource_type=resource_type, limit=limit
         )
+
+    # =========================================================================
+    # ACADEMIC RESOURCES & CATALOG TOOLS (Study Materials — NOT Blog Posts)
+    # =========================================================================
+
+    @server.tool()
+    async def list_academic_catalog() -> Dict[str, Any]:
+        """List all Courses (with Streams and Years), Educational Years, and valid Resource options (resource_type, privacy, status).
+
+        USE THIS FIRST before creating or filtering academic resources so you pick exact valid course, stream, year,
+        educational_year, resource_type, and privacy values. (For academic study materials only — NOT blog posts.)
+        """
+        return await sync_to_async(resource_operations.list_academic_catalog)()
+
+    @server.tool()
+    async def list_subjects(
+        course: Optional[str] = Field(default=None, description="Optional course ID, slug, or name (e.g. 'b-tech', 'B.Tech', 'bsc')."),
+        stream: Optional[str] = Field(default=None, description="Optional stream/branch ID, slug, or name (e.g. 'cs', 'Computer Science', 'it')."),
+        year: Optional[str] = Field(default=None, description="Optional academic year ID, slug, name, or number (e.g. '4th-yr', '4th Year', '4')."),
+        search: Optional[str] = Field(default=None, description="Optional keyword to search subject name, slug, or abbreviation."),
+        status: Optional[str] = Field(default="all", description="Filter by status ('all', 'published', or 'draft'). Default is 'all'."),
+        limit: int = Field(default=30, description="Number of subjects to return (1-100, default 30)."),
+        offset: int = Field(default=0, description="Starting index for pagination (default 0).")
+    ) -> Dict[str, Any]:
+        """List and filter academic Subjects by course, stream, year, or keyword.
+
+        Use this to find the exact subject ID or slug before creating or listing academic resources.
+        (For academic subjects & resources only — NOT blog categories.)
+        """
+        return await sync_to_async(resource_operations.list_subjects)(
+            course=course,
+            stream=stream,
+            year=year,
+            search=search,
+            status=status,
+            limit=limit,
+            offset=offset,
+        )
+
+    @server.tool()
+    async def list_resources(
+        subject: Optional[str] = Field(default=None, description="Optional subject ID, slug, or name (e.g. 'machine-learning')."),
+        course: Optional[str] = Field(default=None, description="Optional course ID, slug, or name (e.g. 'b-tech')."),
+        stream: Optional[str] = Field(default=None, description="Optional stream ID, slug, or name (e.g. 'cs')."),
+        year: Optional[str] = Field(default=None, description="Optional academic year ID, slug, or number (e.g. '4th-yr', '4')."),
+        resource_type: Optional[str] = Field(default=None, description="Optional filter by type: 'notes', 'pyq', 'lab manual', 'video', 'image', or 'pdf'."),
+        educational_year: Optional[str] = Field(default=None, description="Optional educational session filter (e.g. '2025-2026')."),
+        status: Optional[str] = Field(default="all", description="Filter by status ('all', 'published', or 'draft'). Default is 'all'."),
+        search: Optional[str] = Field(default=None, description="Keyword to search across resource name, slug, description, content, and subject."),
+        has_content: Optional[bool] = Field(default=None, description="Optional filter: True for resources with rich-text HTML content, False for resources without it."),
+        sort_by: str = Field(default="updated_at", description="Sort field ('updated_at', 'created_at', 'name'). Default is 'updated_at'."),
+        order: str = Field(default="desc", description="Sort direction ('desc' or 'asc'). Default is 'desc'."),
+        limit: int = Field(default=20, description="Number of resources to return (1-50, default 20)."),
+        offset: int = Field(default=0, description="Starting index for pagination (default 0).")
+    ) -> Dict[str, Any]:
+        """List, scan, and filter academic study resources (Notes, PYQs, Lab Manuals, Videos, PDFs) on GyanAangan.
+
+        Use this for academic resources under courses/subjects — NEVER confuse with `list_blog_posts`.
+        """
+        try:
+            return await sync_to_async(resource_operations.list_resources)(
+                subject=subject,
+                course=course,
+                stream=stream,
+                year=year,
+                resource_type=resource_type,
+                educational_year=educational_year,
+                status=status,
+                search=search,
+                has_content=has_content,
+                sort_by=sort_by,
+                order=order,
+                limit=limit,
+                offset=offset,
+            )
+        except Exception as e:
+            return {"error": f"Failed to list resources: {str(e)}"}
+
+    @server.tool()
+    async def get_resource(
+        identifier: str = Field(description="The academic resource ID (e.g. '120') or slug.")
+    ) -> Dict[str, Any]:
+        """Retrieve full details of a specific academic resource including its entire rich-text HTML content, subject, and live URLs.
+
+        (For academic resources only — use `get_blog_post` for blog posts.)
+        """
+        resource = await sync_to_async(resource_operations.get_resource_by_id_or_slug)(
+            identifier, include_content=True
+        )
+        if not resource:
+            return {"error": f"Resource '{identifier}' not found."}
+        return resource
+
+    @server.tool()
+    async def create_resource(
+        name: str = Field(description="Title/name of the academic resource (e.g. 'Unit 1: Introduction to Machine Learning Notes')."),
+        subject: str = Field(description="Target Subject ID, slug, or exact name (call `list_subjects` first to get the exact subject ID/slug)."),
+        resource_type: str = Field(default="notes", description="Exact resource type: 'notes', 'pyq', 'lab manual', 'video', 'image', or 'pdf'. Default is 'notes'."),
+        content: Optional[str] = Field(
+            default=None,
+            description=(
+                "Rich-text HTML body for the resource. "
+                "CRITICAL: MUST ALWAYS be clean, valid semantic HTML "
+                "(e.g. <h2>, <h3>, <p>, <ul>, <ol>, <li>, <table>, <pre><code>, <blockquote>, <strong>, <em>, <a>). "
+                "NEVER pass raw Markdown (#, **, -)."
+            ),
+        ),
+        resource_link: Optional[str] = Field(default=None, description="Optional direct external URL to a PDF/document."),
+        embed_link: Optional[str] = Field(default=None, description="Optional YouTube embed/watch URL (for video resources)."),
+        educational_year: Optional[str] = Field(default=None, description="Optional educational session ID or name (e.g. '2025-2026'). Check `list_academic_catalog` for valid values."),
+        privacy: Optional[List[str]] = Field(default=None, description="Access permissions list: ['view'] or ['view', 'download']. Defaults to ['view']."),
+        status: str = Field(default="draft", description="'published' to publish live immediately, or 'draft' to save unpublished. Direct publishing is fully supported."),
+        description: Optional[str] = Field(default=None, description="Short resource summary. Auto-extracted from HTML content if omitted."),
+        meta_description: Optional[str] = Field(default=None, description="SEO meta description (max 160 chars)."),
+        keywords: Optional[str] = Field(default=None, description="SEO keywords (comma-separated, max 200 chars)."),
+        course: Optional[str] = Field(default=None, description="Optional course filter (slug/name/id) to disambiguate subject lookup."),
+        stream: Optional[str] = Field(default=None, description="Optional stream filter (slug/name/id) to disambiguate subject lookup."),
+        year: Optional[str] = Field(default=None, description="Optional year filter (slug/name/number) to disambiguate subject lookup."),
+        uploaded_by_email: Optional[str] = Field(default=None, description="Optional contributor email/username. Defaults to DEFAULT_AUTHOR_EMAIL or primary superuser.")
+    ) -> Dict[str, Any]:
+        """Create a new academic study resource (Notes, PYQ, Lab Manual, Video, PDF) for a specific Subject.
+
+        NOTE: This creates an ACADEMIC RESOURCE under a Course/Stream/Year/Subject — NOT a blog post.
+        Always call `list_academic_catalog` / `list_subjects` first to select the exact subject and options.
+        At least one of `content` (rich-text HTML), `resource_link`, or `embed_link` must be provided.
+        Set status='published' to publish directly live (cache & Next.js ISR auto-revalidate).
+        """
+        try:
+            return await sync_to_async(resource_operations.create_resource)(
+                name=name,
+                subject=subject,
+                resource_type=resource_type,
+                content=content,
+                resource_link=resource_link,
+                embed_link=embed_link,
+                educational_year=educational_year,
+                privacy=privacy,
+                status=status,
+                description=description,
+                meta_description=meta_description,
+                keywords=keywords,
+                course=course,
+                stream=stream,
+                year=year,
+                uploaded_by_email=uploaded_by_email,
+            )
+        except Exception as e:
+            return {"error": f"Failed to create resource: {str(e)}"}
+
+    @server.tool()
+    async def update_resource(
+        identifier: str = Field(description="The academic resource ID or slug to update."),
+        name: Optional[str] = Field(default=None, description="New resource name/title (optional)."),
+        subject: Optional[str] = Field(default=None, description="Move resource to another Subject ID, slug, or name (optional)."),
+        resource_type: Optional[str] = Field(default=None, description="Change resource type: 'notes', 'pyq', 'lab manual', 'video', 'image', or 'pdf' (optional)."),
+        content: Optional[str] = Field(
+            default=None,
+            description=(
+                "Replace/set the rich-text HTML content of the resource. "
+                "CRITICAL: MUST ALWAYS be clean semantic HTML (<h2>, <p>, <ul>, <li>, <table>, <pre><code>, etc.). NEVER raw Markdown."
+            ),
+        ),
+        resource_link: Optional[str] = Field(default=None, description="New external resource URL, or '' to clear (optional)."),
+        embed_link: Optional[str] = Field(default=None, description="New YouTube URL, or '' to clear (optional)."),
+        educational_year: Optional[str] = Field(default=None, description="New educational year ID or name, or '' to clear (optional)."),
+        privacy: Optional[List[str]] = Field(default=None, description="New privacy list, e.g. ['view'] or ['view', 'download'] (optional)."),
+        status: Optional[str] = Field(default=None, description="Change status to 'published' or 'draft' (optional)."),
+        description: Optional[str] = Field(default=None, description="New short description (optional)."),
+        meta_description: Optional[str] = Field(default=None, description="New SEO meta description, max 160 chars (optional)."),
+        keywords: Optional[str] = Field(default=None, description="New SEO keywords, max 200 chars (optional)."),
+        course: Optional[str] = Field(default=None, description="Optional course filter when changing subject."),
+        stream: Optional[str] = Field(default=None, description="Optional stream filter when changing subject."),
+        year: Optional[str] = Field(default=None, description="Optional year filter when changing subject.")
+    ) -> Dict[str, Any]:
+        """Update an existing academic resource — ideal for adding or editing rich-text HTML content on an existing resource,
+        fixing its subject/type/privacy, or publishing it live.
+
+        (For academic resources only — use `update_blog_post` for blog posts.)
+        """
+        try:
+            res = await sync_to_async(resource_operations.update_resource)(
+                identifier=identifier,
+                name=name,
+                subject=subject,
+                resource_type=resource_type,
+                content=content,
+                resource_link=resource_link,
+                embed_link=embed_link,
+                educational_year=educational_year,
+                privacy=privacy,
+                status=status,
+                description=description,
+                meta_description=meta_description,
+                keywords=keywords,
+                course=course,
+                stream=stream,
+                year=year,
+            )
+            if not res:
+                return {"error": f"Resource '{identifier}' not found."}
+            return res
+        except Exception as e:
+            return {"error": f"Failed to update resource: {str(e)}"}
+
+    @server.tool()
+    async def append_to_resource_content(
+        identifier: str = Field(description="The academic resource ID or slug."),
+        content_to_append: str = Field(
+            description=(
+                "New semantic HTML section to append to the resource's rich-text content "
+                "(e.g. <p>...</p>, <ul>...</ul>, <table>...</table>). NEVER raw Markdown."
+            )
+        ),
+        heading: Optional[str] = Field(default=None, description="Optional H2 heading text for the appended section (e.g. 'Unit 2: Supervised Learning').")
+    ) -> Dict[str, Any]:
+        """Append a new rich-text HTML section to an existing academic resource without overwriting its existing content."""
+        try:
+            res = await sync_to_async(resource_operations.append_to_resource_content)(
+                identifier=identifier,
+                content_to_append=content_to_append,
+                heading=heading,
+            )
+            if not res:
+                return {"error": f"Resource '{identifier}' not found."}
+            return res
+        except Exception as e:
+            return {"error": f"Failed to append to resource content: {str(e)}"}
+
+    @server.tool()
+    async def publish_resource(
+        identifier: str = Field(description="The academic resource ID or slug to publish live.")
+    ) -> Dict[str, Any]:
+        """Instantly publish an academic resource live on GyanAangan (auto-revalidates Redis & Next.js cache)."""
+        try:
+            res = await sync_to_async(resource_operations.publish_resource)(identifier)
+            if not res:
+                return {"error": f"Resource '{identifier}' not found."}
+            return res
+        except Exception as e:
+            return {"error": f"Failed to publish resource: {str(e)}"}
+
+    @server.tool()
+    async def unpublish_resource(
+        identifier: str = Field(description="The academic resource ID or slug to revert to draft.")
+    ) -> Dict[str, Any]:
+        """Revert a published academic resource back to draft status."""
+        try:
+            res = await sync_to_async(resource_operations.unpublish_resource)(identifier)
+            if not res:
+                return {"error": f"Resource '{identifier}' not found."}
+            return res
+        except Exception as e:
+            return {"error": f"Failed to unpublish resource: {str(e)}"}
+
+    @server.tool()
+    async def delete_resource(
+        identifier: str = Field(description="The academic resource ID or slug to delete."),
+        confirm: bool = Field(default=False, description="Must be explicitly True to confirm deletion.")
+    ) -> Dict[str, Any]:
+        """Safely delete an academic resource from GyanAangan (requires confirm=True)."""
+        if not confirm:
+            return {"error": "Deletion aborted. Set 'confirm=True' to confirm deletion of this resource."}
+        try:
+            success = await sync_to_async(resource_operations.delete_resource)(identifier)
+            if not success:
+                return {"error": f"Resource '{identifier}' not found."}
+            return {"status": "success", "message": f"Resource '{identifier}' was successfully deleted."}
+        except Exception as e:
+            return {"error": f"Failed to delete resource: {str(e)}"}
 
