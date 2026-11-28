@@ -366,8 +366,6 @@ class ResourceAdmin(BaseModelAdmin):
     actions = [
         make_published,
         make_draft,
-        mark_as_semester_pyq,
-        mark_as_sessional_pyq,
         assign_credit_to_resources,
         # add_pdf_watermark,  # Add text watermark action
         # add_logo_watermark,  # Add logo watermark action
