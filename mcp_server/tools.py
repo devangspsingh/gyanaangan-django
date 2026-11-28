@@ -2,10 +2,31 @@ from typing import Optional, List, Dict, Any
 from pydantic import Field
 from asgiref.sync import sync_to_async
 from mcp.server.mcpserver import MCPServer
-from . import blog_operations, analytics_operations, resource_operations
+from . import blog_operations, analytics_operations, resource_operations, audit
 
 def register_tools(server: MCPServer):
-    """Register all blog, academic resource, and analytics tools on the MCPServer instance."""
+    """Register all blog, academic resource, analytics, and audit tools on the MCPServer instance."""
+
+    async def _audit(
+        tool_name: str,
+        action: str,
+        entity_type: str,
+        arguments: Dict[str, Any],
+        result: Optional[Dict[str, Any]] = None,
+        before_snapshot: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None,
+        fallback_identifier: str = "",
+    ):
+        await sync_to_async(audit.log_mcp_action)(
+            tool_name=tool_name,
+            action=action,
+            entity_type=entity_type,
+            arguments=arguments,
+            result=result,
+            before_snapshot=before_snapshot,
+            error=error,
+            fallback_identifier=fallback_identifier,
+        )
 
     @server.tool()
     async def list_blog_posts(
@@ -74,22 +95,20 @@ def register_tools(server: MCPServer):
         The 'content' field MUST ALWAYS be provided in clean, semantic HTML format (e.g. using <p>, <h2>, <h3>, <ul>, <ol>, <li>, <blockquote>, <code>, <pre>, <strong>, <em>, <a>, <table>).
         Do NOT output raw, plain Markdown syntax (#, **, -) in 'content'. Always use valid HTML tags.
         """
+        args_dict = {
+            "title": title, "content": content, "category": category, "tags": tags,
+            "status": status, "excerpt": excerpt, "meta_description": meta_description,
+            "keywords": keywords, "is_featured": is_featured,
+            "featured_image_url": featured_image_url, "author_email": author_email,
+        }
         try:
-            return await sync_to_async(blog_operations.create_post)(
-                title=title,
-                content=content,
-                category=category,
-                tags=tags,
-                status=status,
-                excerpt=excerpt,
-                meta_description=meta_description,
-                keywords=keywords,
-                is_featured=is_featured,
-                featured_image_url=featured_image_url,
-                author_email=author_email
-            )
+            res = await sync_to_async(blog_operations.create_post)(**args_dict)
+            await _audit("create_blog_post", "create", "blog_post", args_dict, result=res)
+            return res
         except Exception as e:
-            return {"error": f"Failed to create blog post: {str(e)}"}
+            err = f"Failed to create blog post: {str(e)}"
+            await _audit("create_blog_post", "create", "blog_post", args_dict, error=err)
+            return {"error": err}
 
     @server.tool()
     async def update_blog_post(
@@ -118,25 +137,26 @@ def register_tools(server: MCPServer):
         If 'content' is provided, it MUST ALWAYS be formatted in clean, semantic HTML (<p>, <h2>, <h3>, <ul>, <li>, <code>, etc.).
         Do NOT output raw markdown.
         """
+        args_dict = {
+            "identifier": identifier, "title": title, "content": content,
+            "category": category, "tags": tags, "status": status,
+            "excerpt": excerpt, "meta_description": meta_description,
+            "keywords": keywords, "is_featured": is_featured,
+            "featured_image_url": featured_image_url,
+        }
+        before = await sync_to_async(blog_operations.get_post_by_id_or_slug)(identifier, include_content=False)
         try:
-            res = await sync_to_async(blog_operations.update_post)(
-                identifier=identifier,
-                title=title,
-                content=content,
-                category=category,
-                tags=tags,
-                status=status,
-                excerpt=excerpt,
-                meta_description=meta_description,
-                keywords=keywords,
-                is_featured=is_featured,
-                featured_image_url=featured_image_url
-            )
+            res = await sync_to_async(blog_operations.update_post)(**args_dict)
             if not res:
-                return {"error": f"Blog post '{identifier}' not found."}
+                err = f"Blog post '{identifier}' not found."
+                await _audit("update_blog_post", "update", "blog_post", args_dict, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("update_blog_post", "update", "blog_post", args_dict, result=res, before_snapshot=before)
             return res
         except Exception as e:
-            return {"error": f"Failed to update blog post: {str(e)}"}
+            err = f"Failed to update blog post: {str(e)}"
+            await _audit("update_blog_post", "update", "blog_post", args_dict, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def set_featured_image(
@@ -147,13 +167,19 @@ def register_tools(server: MCPServer):
 
         Accepts a public web URL or base64 data URI, downloads/decodes the image, and sets it as the post's featured cover image.
         """
+        args_dict = {"identifier": identifier, "image_url": image_url}
         try:
             res = await sync_to_async(blog_operations.set_featured_image)(identifier, image_url)
             if not res:
-                return {"error": f"Blog post '{identifier}' not found."}
+                err = f"Blog post '{identifier}' not found."
+                await _audit("set_featured_image", "update", "blog_post", args_dict, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("set_featured_image", "update", "blog_post", args_dict, result=res)
             return res
         except Exception as e:
-            return {"error": f"Failed to set featured image: {str(e)}"}
+            err = f"Failed to set featured image: {str(e)}"
+            await _audit("set_featured_image", "update", "blog_post", args_dict, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def append_to_blog_post(
@@ -172,17 +198,19 @@ def register_tools(server: MCPServer):
         IMPORTANT FORMATTING RULE FOR CONTENT:
         'content_to_append' MUST ALWAYS be provided in valid HTML format (<p>...</p>, <ul>...</ul>, <blockquote>...</blockquote>).
         """
+        args_dict = {"identifier": identifier, "content_to_append": content_to_append, "heading": heading}
         try:
-            res = await sync_to_async(blog_operations.append_to_post)(
-                identifier=identifier,
-                content_to_append=content_to_append,
-                heading=heading
-            )
+            res = await sync_to_async(blog_operations.append_to_post)(**args_dict)
             if not res:
-                return {"error": f"Blog post '{identifier}' not found."}
+                err = f"Blog post '{identifier}' not found."
+                await _audit("append_to_blog_post", "append", "blog_post", args_dict, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("append_to_blog_post", "append", "blog_post", args_dict, result=res)
             return res
         except Exception as e:
-            return {"error": f"Failed to append to blog post: {str(e)}"}
+            err = f"Failed to append to blog post: {str(e)}"
+            await _audit("append_to_blog_post", "append", "blog_post", args_dict, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def publish_blog_post(identifier: str) -> Dict[str, Any]:
@@ -197,10 +225,15 @@ def register_tools(server: MCPServer):
         try:
             res = await sync_to_async(blog_operations.publish_post)(identifier)
             if not res:
-                return {"error": f"Blog post '{identifier}' not found."}
+                err = f"Blog post '{identifier}' not found."
+                await _audit("publish_blog_post", "publish", "blog_post", {"identifier": identifier}, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("publish_blog_post", "publish", "blog_post", {"identifier": identifier}, result=res)
             return res
         except Exception as e:
-            return {"error": f"Failed to publish blog post: {str(e)}"}
+            err = f"Failed to publish blog post: {str(e)}"
+            await _audit("publish_blog_post", "publish", "blog_post", {"identifier": identifier}, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def revert_to_draft(identifier: str) -> Dict[str, Any]:
@@ -215,10 +248,15 @@ def register_tools(server: MCPServer):
         try:
             res = await sync_to_async(blog_operations.revert_to_draft)(identifier)
             if not res:
-                return {"error": f"Blog post '{identifier}' not found."}
+                err = f"Blog post '{identifier}' not found."
+                await _audit("revert_to_draft", "unpublish", "blog_post", {"identifier": identifier}, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("revert_to_draft", "unpublish", "blog_post", {"identifier": identifier}, result=res)
             return res
         except Exception as e:
-            return {"error": f"Failed to revert post to draft: {str(e)}"}
+            err = f"Failed to revert post to draft: {str(e)}"
+            await _audit("revert_to_draft", "unpublish", "blog_post", {"identifier": identifier}, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def delete_blog_post(identifier: str, confirm: bool = False) -> Dict[str, Any]:
@@ -234,13 +272,20 @@ def register_tools(server: MCPServer):
         if not confirm:
             return {"error": "Deletion aborted. Set 'confirm=True' to confirm deletion of this post."}
 
+        before = await sync_to_async(blog_operations.get_post_by_id_or_slug)(identifier, include_content=False)
         try:
             success = await sync_to_async(blog_operations.delete_post)(identifier)
             if not success:
-                return {"error": f"Blog post '{identifier}' not found."}
-            return {"status": "success", "message": f"Blog post '{identifier}' was successfully deleted."}
+                err = f"Blog post '{identifier}' not found."
+                await _audit("delete_blog_post", "delete", "blog_post", {"identifier": identifier, "confirm": confirm}, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            res = {"status": "success", "message": f"Blog post '{identifier}' was successfully deleted."}
+            await _audit("delete_blog_post", "delete", "blog_post", {"identifier": identifier, "confirm": confirm}, result=res, before_snapshot=before, fallback_identifier=identifier)
+            return res
         except Exception as e:
-            return {"error": f"Failed to delete blog post: {str(e)}"}
+            err = f"Failed to delete blog post: {str(e)}"
+            await _audit("delete_blog_post", "delete", "blog_post", {"identifier": identifier, "confirm": confirm}, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def list_categories() -> Dict[str, Any]:
@@ -262,9 +307,13 @@ def register_tools(server: MCPServer):
             The created category details.
         """
         try:
-            return await sync_to_async(blog_operations.create_category)(name)
+            res = await sync_to_async(blog_operations.create_category)(name)
+            await _audit("create_category", "create", "category", {"name": name}, result=res)
+            return res
         except Exception as e:
-            return {"error": f"Failed to create category: {str(e)}"}
+            err = f"Failed to create category: {str(e)}"
+            await _audit("create_category", "create", "category", {"name": name}, error=err)
+            return {"error": err}
 
     @server.tool()
     async def get_blog_stats() -> Dict[str, Any]:
@@ -385,7 +434,7 @@ def register_tools(server: MCPServer):
     async def get_resource(
         identifier: str = Field(description="The academic resource ID (e.g. '120') or slug.")
     ) -> Dict[str, Any]:
-        """Retrieve full details of a specific academic resource including its rich-text HTML content, presigned PDF `file_url`/`original_file_url`, subject, and live URLs.
+        """Retrieve full details of a specific academic resource including its rich-text HTML content, presigned PDF `file_url`, subject, and live URLs.
 
         (For academic resources only — use `get_blog_post` for blog posts.)
         """
@@ -403,10 +452,10 @@ def register_tools(server: MCPServer):
         end_page: Optional[int] = Field(default=None, description="Optional 1-indexed end page (defaults to up to 20 pages from start_page)."),
         max_chars: int = Field(default=30000, description="Maximum characters to return (default 30000).")
     ) -> Dict[str, Any]:
-        """Extract selectable text directly from an academic resource's attached PDF (and return presigned `file_url`/`original_file_url`).
+        """Extract selectable text directly from an academic resource's attached PDF (`file_url` / storage) and return its presigned `file_url`.
 
         Use this to read PDF notes/PYQs directly from GyanAangan storage. If the PDF is scanned/image-based (`is_scanned_pdf: true`),
-        use the returned `original_file_url` or `file_url` for OCR.
+        use the returned `file_url` for OCR.
         """
         try:
             res = await sync_to_async(resource_operations.extract_resource_pdf_text)(
@@ -455,27 +504,21 @@ def register_tools(server: MCPServer):
         At least one of `content` (rich-text HTML), `resource_link`, or `embed_link` must be provided.
         Set status='published' to publish directly live (cache & Next.js ISR auto-revalidate).
         """
+        args_dict = {
+            "name": name, "subject": subject, "resource_type": resource_type,
+            "content": content, "resource_link": resource_link, "embed_link": embed_link,
+            "educational_year": educational_year, "privacy": privacy, "status": status,
+            "description": description, "meta_description": meta_description, "keywords": keywords,
+            "course": course, "stream": stream, "year": year, "uploaded_by_email": uploaded_by_email,
+        }
         try:
-            return await sync_to_async(resource_operations.create_resource)(
-                name=name,
-                subject=subject,
-                resource_type=resource_type,
-                content=content,
-                resource_link=resource_link,
-                embed_link=embed_link,
-                educational_year=educational_year,
-                privacy=privacy,
-                status=status,
-                description=description,
-                meta_description=meta_description,
-                keywords=keywords,
-                course=course,
-                stream=stream,
-                year=year,
-                uploaded_by_email=uploaded_by_email,
-            )
+            res = await sync_to_async(resource_operations.create_resource)(**args_dict)
+            await _audit("create_resource", "create", "resource", args_dict, result=res)
+            return res
         except Exception as e:
-            return {"error": f"Failed to create resource: {str(e)}"}
+            err = f"Failed to create resource: {str(e)}"
+            await _audit("create_resource", "create", "resource", args_dict, error=err)
+            return {"error": err}
 
     @server.tool()
     async def update_resource(
@@ -507,30 +550,27 @@ def register_tools(server: MCPServer):
 
         (For academic resources only — use `update_blog_post` for blog posts.)
         """
+        args_dict = {
+            "identifier": identifier, "name": name, "subject": subject,
+            "resource_type": resource_type, "content": content,
+            "resource_link": resource_link, "embed_link": embed_link,
+            "educational_year": educational_year, "privacy": privacy, "status": status,
+            "description": description, "meta_description": meta_description, "keywords": keywords,
+            "course": course, "stream": stream, "year": year,
+        }
+        before = await sync_to_async(resource_operations.get_resource_by_id_or_slug)(identifier, include_content=False)
         try:
-            res = await sync_to_async(resource_operations.update_resource)(
-                identifier=identifier,
-                name=name,
-                subject=subject,
-                resource_type=resource_type,
-                content=content,
-                resource_link=resource_link,
-                embed_link=embed_link,
-                educational_year=educational_year,
-                privacy=privacy,
-                status=status,
-                description=description,
-                meta_description=meta_description,
-                keywords=keywords,
-                course=course,
-                stream=stream,
-                year=year,
-            )
+            res = await sync_to_async(resource_operations.update_resource)(**args_dict)
             if not res:
-                return {"error": f"Resource '{identifier}' not found."}
+                err = f"Resource '{identifier}' not found."
+                await _audit("update_resource", "update", "resource", args_dict, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("update_resource", "update", "resource", args_dict, result=res, before_snapshot=before)
             return res
         except Exception as e:
-            return {"error": f"Failed to update resource: {str(e)}"}
+            err = f"Failed to update resource: {str(e)}"
+            await _audit("update_resource", "update", "resource", args_dict, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def append_to_resource_content(
@@ -544,43 +584,58 @@ def register_tools(server: MCPServer):
         heading: Optional[str] = Field(default=None, description="Optional H2 heading text for the appended section (e.g. 'Unit 2: Supervised Learning').")
     ) -> Dict[str, Any]:
         """Append a new rich-text HTML section to an existing academic resource without overwriting its existing content."""
+        args_dict = {"identifier": identifier, "content_to_append": content_to_append, "heading": heading}
+        before = await sync_to_async(resource_operations.get_resource_by_id_or_slug)(identifier, include_content=False)
         try:
-            res = await sync_to_async(resource_operations.append_to_resource_content)(
-                identifier=identifier,
-                content_to_append=content_to_append,
-                heading=heading,
-            )
+            res = await sync_to_async(resource_operations.append_to_resource_content)(**args_dict)
             if not res:
-                return {"error": f"Resource '{identifier}' not found."}
+                err = f"Resource '{identifier}' not found."
+                await _audit("append_to_resource_content", "append", "resource", args_dict, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("append_to_resource_content", "append", "resource", args_dict, result=res, before_snapshot=before)
             return res
         except Exception as e:
-            return {"error": f"Failed to append to resource content: {str(e)}"}
+            err = f"Failed to append to resource content: {str(e)}"
+            await _audit("append_to_resource_content", "append", "resource", args_dict, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def publish_resource(
         identifier: str = Field(description="The academic resource ID or slug to publish live.")
     ) -> Dict[str, Any]:
         """Instantly publish an academic resource live on GyanAangan (auto-revalidates Redis & Next.js cache)."""
+        before = await sync_to_async(resource_operations.get_resource_by_id_or_slug)(identifier, include_content=False)
         try:
             res = await sync_to_async(resource_operations.publish_resource)(identifier)
             if not res:
-                return {"error": f"Resource '{identifier}' not found."}
+                err = f"Resource '{identifier}' not found."
+                await _audit("publish_resource", "publish", "resource", {"identifier": identifier}, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("publish_resource", "publish", "resource", {"identifier": identifier}, result=res, before_snapshot=before)
             return res
         except Exception as e:
-            return {"error": f"Failed to publish resource: {str(e)}"}
+            err = f"Failed to publish resource: {str(e)}"
+            await _audit("publish_resource", "publish", "resource", {"identifier": identifier}, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def unpublish_resource(
         identifier: str = Field(description="The academic resource ID or slug to revert to draft.")
     ) -> Dict[str, Any]:
         """Revert a published academic resource back to draft status."""
+        before = await sync_to_async(resource_operations.get_resource_by_id_or_slug)(identifier, include_content=False)
         try:
             res = await sync_to_async(resource_operations.unpublish_resource)(identifier)
             if not res:
-                return {"error": f"Resource '{identifier}' not found."}
+                err = f"Resource '{identifier}' not found."
+                await _audit("unpublish_resource", "unpublish", "resource", {"identifier": identifier}, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            await _audit("unpublish_resource", "unpublish", "resource", {"identifier": identifier}, result=res, before_snapshot=before)
             return res
         except Exception as e:
-            return {"error": f"Failed to unpublish resource: {str(e)}"}
+            err = f"Failed to unpublish resource: {str(e)}"
+            await _audit("unpublish_resource", "unpublish", "resource", {"identifier": identifier}, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
 
     @server.tool()
     async def delete_resource(
@@ -590,11 +645,43 @@ def register_tools(server: MCPServer):
         """Safely delete an academic resource from GyanAangan (requires confirm=True)."""
         if not confirm:
             return {"error": "Deletion aborted. Set 'confirm=True' to confirm deletion of this resource."}
+        before = await sync_to_async(resource_operations.get_resource_by_id_or_slug)(identifier, include_content=False)
         try:
             success = await sync_to_async(resource_operations.delete_resource)(identifier)
             if not success:
-                return {"error": f"Resource '{identifier}' not found."}
-            return {"status": "success", "message": f"Resource '{identifier}' was successfully deleted."}
+                err = f"Resource '{identifier}' not found."
+                await _audit("delete_resource", "delete", "resource", {"identifier": identifier, "confirm": confirm}, error=err, fallback_identifier=identifier)
+                return {"error": err}
+            res = {"status": "success", "message": f"Resource '{identifier}' was successfully deleted."}
+            await _audit("delete_resource", "delete", "resource", {"identifier": identifier, "confirm": confirm}, result=res, before_snapshot=before, fallback_identifier=identifier)
+            return res
         except Exception as e:
-            return {"error": f"Failed to delete resource: {str(e)}"}
+            err = f"Failed to delete resource: {str(e)}"
+            await _audit("delete_resource", "delete", "resource", {"identifier": identifier, "confirm": confirm}, before_snapshot=before, error=err, fallback_identifier=identifier)
+            return {"error": err}
+
+    # =========================================================================
+    # MCP AUDIT LOGS (Read-Only Inspection)
+    # =========================================================================
+
+    @server.tool()
+    async def list_mcp_audit_logs(
+        entity_type: Optional[str] = Field(default=None, description="Optional filter: 'resource', 'blog_post', or 'category'."),
+        action: Optional[str] = Field(default=None, description="Optional filter: 'create', 'update', 'append', 'publish', 'unpublish', or 'delete'."),
+        tool_name: Optional[str] = Field(default=None, description="Optional exact tool name filter (e.g. 'create_resource', 'update_blog_post')."),
+        status: Optional[str] = Field(default=None, description="Optional filter: 'success' or 'error'."),
+        days_ago: Optional[int] = Field(default=None, description="Optional lookback window in days (e.g. 7)."),
+        limit: int = Field(default=25, description="Number of audit entries to return (1-100, default 25)."),
+        offset: int = Field(default=0, description="Pagination offset (default 0).")
+    ) -> Dict[str, Any]:
+        """Inspect recent changes made through the MCP server (creates, updates, publishes, deletes) for auditing."""
+        return await sync_to_async(audit.list_audit_logs)(
+            entity_type=entity_type,
+            action=action,
+            tool_name=tool_name,
+            status=status,
+            days_ago=days_ago,
+            limit=limit,
+            offset=offset,
+        )
 

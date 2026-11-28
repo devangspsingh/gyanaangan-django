@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import re
 from typing import Optional, List, Dict, Any
@@ -16,6 +17,8 @@ from courses.models import (
     SpecialPage,
 )
 from .blog_operations import get_default_author
+
+logger = logging.getLogger(__name__)
 
 FRONTEND_SITE_URL = os.getenv("FRONTEND_SITE_URL", "https://gyanaangan.in").rstrip("/")
 API_BASE_URL = os.getenv("API_BASE_URL", "https://api.gyanaangan.in").rstrip("/")
@@ -235,16 +238,21 @@ def _get_resource_urls(resource: Resource) -> Dict[str, Any]:
 
 
 def _resolve_file_url(file_field) -> Optional[str]:
-    if not file_field:
+    if not file_field or not getattr(file_field, "name", None):
         return None
     try:
         url = file_field.url
         if not url:
             return None
+        if url.startswith("://"):
+            return f"https{url}"
+        if url.startswith("//"):
+            return f"https:{url}"
         if url.startswith("http://") or url.startswith("https://"):
             return url
         return f"{API_BASE_URL}{url}"
-    except Exception:
+    except Exception as exc:
+        logger.warning("Failed to resolve storage URL for '%s': %s", getattr(file_field, "name", ""), exc)
         return None
 
 
@@ -263,7 +271,6 @@ def serialize_resource(resource: Resource, include_content: bool = False) -> Dic
 
     privacy_list = list(resource.privacy) if resource.privacy else []
     file_url = _resolve_file_url(resource.file)
-    original_file_url = _resolve_file_url(resource.original_file)
 
     data = {
         "id": resource.id,
@@ -282,10 +289,9 @@ def serialize_resource(resource: Resource, include_content: bool = False) -> Dic
             else None
         ),
         "has_content": bool(resource.content and resource.content.strip()),
-        "has_file": bool(resource.file),
+        "has_file": bool(resource.file and resource.file.name),
         "file_name": os.path.basename(resource.file.name) if resource.file and resource.file.name else None,
         "file_url": file_url,
-        "original_file_url": original_file_url,
         "resource_link": resource.resource_link,
         "embed_link": resource.embed_link,
         "description": resource.description or "",
@@ -754,9 +760,9 @@ def extract_resource_pdf_text(
     max_chars: int = 30000,
 ) -> Optional[Dict[str, Any]]:
     """
-    Extracts text from a resource's PDF file (preferring unwatermarked original_file,
-    then file, then external resource_link) using pypdf, and also returns the direct
-    presigned file URLs in case the PDF is scanned/image-only and requires OCR.
+    Extracts text from a resource's PDF file (`resource.file` via presigned S3 `file_url`
+    with direct storage fallback, or external `resource_link`) using pypdf.
+    Always returns the presigned `file_url` as well.
     """
     from pypdf import PdfReader
 
@@ -765,50 +771,51 @@ def extract_resource_pdf_text(
         return None
 
     file_url = _resolve_file_url(resource.file)
-    original_file_url = _resolve_file_url(resource.original_file)
     pdf_bytes = None
     source_used = None
+    fetch_errors = []
 
-    # Prefer original_file (unwatermarked), fallback to file, then external resource_link
-    if resource.original_file:
+    # 1. Primary: fetch from presigned S3 file_url (same URL returned in list_resources/get_resource)
+    if file_url:
         try:
-            with resource.original_file.open("rb") as f:
-                pdf_bytes = f.read()
-            source_used = "original_file"
-        except Exception:
-            pdf_bytes = None
+            resp = requests.get(file_url, timeout=30)
+            resp.raise_for_status()
+            pdf_bytes = resp.content
+            source_used = "file_url"
+        except Exception as exc:
+            logger.warning("HTTP fetch failed for file_url on resource %s: %s", resource.id, exc)
+            fetch_errors.append(f"file_url fetch failed: {exc}")
 
-    if pdf_bytes is None and resource.file:
+    # 2. Fallback: direct Django storage open on resource.file
+    if pdf_bytes is None and resource.file and resource.file.name:
         try:
             with resource.file.open("rb") as f:
                 pdf_bytes = f.read()
             source_used = "file"
-        except Exception:
-            pdf_bytes = None
+        except Exception as exc:
+            logger.warning("Direct storage open failed for file on resource %s: %s", resource.id, exc)
+            fetch_errors.append(f"storage open failed: {exc}")
 
+    # 3. Fallback: external resource_link
     if pdf_bytes is None and resource.resource_link:
         try:
-            resp = requests.get(resource.resource_link, timeout=20)
+            resp = requests.get(resource.resource_link, timeout=30)
             resp.raise_for_status()
             pdf_bytes = resp.content
             source_used = "resource_link"
-        except Exception as e:
-            return {
-                "error": f"Failed to download external resource_link: {str(e)}",
-                "id": resource.id,
-                "name": resource.name,
-                "slug": resource.slug,
-                "file_url": file_url,
-                "original_file_url": original_file_url,
-                "resource_link": resource.resource_link,
-            }
+        except Exception as exc:
+            fetch_errors.append(f"resource_link fetch failed: {exc}")
 
     if not pdf_bytes:
+        err_detail = "; ".join(fetch_errors) if fetch_errors else "This resource has no attached PDF file or downloadable resource_link."
         return {
-            "error": "This resource has no attached PDF file or downloadable resource_link.",
+            "error": err_detail,
             "id": resource.id,
             "name": resource.name,
             "slug": resource.slug,
+            "has_file": bool(resource.file and resource.file.name),
+            "file_url": file_url,
+            "resource_link": resource.resource_link,
             "has_content": bool(resource.content and resource.content.strip()),
         }
 
@@ -821,7 +828,6 @@ def extract_resource_pdf_text(
             "name": resource.name,
             "slug": resource.slug,
             "file_url": file_url,
-            "original_file_url": original_file_url,
         }
 
     total_pages = len(reader.pages)
@@ -859,7 +865,6 @@ def extract_resource_pdf_text(
         "slug": resource.slug,
         "source_used": source_used,
         "file_url": file_url,
-        "original_file_url": original_file_url,
         "resource_link": resource.resource_link,
         "total_pages": total_pages,
         "page_range": [start_idx, end_idx] if total_pages > 0 else [],
@@ -867,7 +872,7 @@ def extract_resource_pdf_text(
         "is_scanned_pdf": is_scanned_pdf,
         "note": (
             "Little or no selectable text was extracted; this PDF appears to be scanned/image-based. "
-            "Use file_url or original_file_url for vision/OCR."
+            "Use file_url for vision/OCR."
             if is_scanned_pdf
             else None
         ),
