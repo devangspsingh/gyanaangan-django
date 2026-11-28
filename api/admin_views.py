@@ -271,10 +271,11 @@ class AIGenerateContentView(APIView):
             "You will be given a list of file names, a list of available subjects (with IDs), and a list of available educational years (with IDs). "
             "For each file name, generate a suitable title (name), SEO-friendly description, meta description (max 160 chars), and keywords. "
             "Match the file name to the single most relevant subject from the provided list, and return its ID. If no subject matches, return null for subject_id.\n"
-            "Determine the resource type (must be one of: 'notes', 'pyq', 'lab manual', 'video', 'pdf', 'image') and return it as 'resource_type'. If it's a previous year question paper, use 'pyq', if in title its sesisonal or semester pelase utilse PYQ only and not pdf.\n"
+            "Determine the resource type (must be one of: 'notes', 'pyq', 'lab manual', 'video', 'pdf', 'image') and return it as 'resource_type'. If it's a previous year question paper, use 'pyq'; if the filename/title mentions sessional, mid-sem, CT/ST, or semester exam paper, use 'pyq' (not 'pdf').\n"
+            "When 'resource_type' is 'pyq', ALSO determine 'exam_type': return 'sessional' if it is a sessional / mid-sem / internal / CT / ST exam, return 'semester' if it is an end-semester / university / semester exam, or null if unclear. When 'resource_type' is NOT 'pyq', always return null for 'exam_type'.\n"
             "If the filename indicates an educational year, match it to the provided educational years list and return 'educational_year_id'. If no match, return null.\n"
             "Return the result ONLY as a valid JSON object containing a 'results' array. Each item in the array must have the keys: "
-            "'original_filename', 'name', 'description', 'meta_description', 'keywords', 'subject_id', 'resource_type', 'educational_year_id'.\n"
+            "'original_filename', 'name', 'description', 'meta_description', 'keywords', 'subject_id', 'resource_type', 'exam_type', 'educational_year_id'.\n"
         )
         
         if naming_convention:
@@ -293,6 +294,20 @@ class AIGenerateContentView(APIView):
             response_json = LLMService.call_llm(system_prompt, user_prompt)
             if not response_json or 'results' not in response_json:
                  return Response({"error": "Failed to generate content from AI or invalid format."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+            # Normalize exam_type so only valid 'semester' / 'sessional' values are returned for PYQs
+            for item in response_json.get('results', []):
+                if item.get('resource_type') == 'pyq':
+                    raw_exam = (item.get('exam_type') or '').strip().lower()
+                    if raw_exam in ('sessional', 'mid-sem', 'mid sem', 'mid_sem', 'internal'):
+                        item['exam_type'] = 'sessional'
+                    elif raw_exam in ('semester', 'sem', 'end-sem', 'end sem', 'end_sem', 'university'):
+                        item['exam_type'] = 'semester'
+                    else:
+                        item['exam_type'] = None
+                else:
+                    item['exam_type'] = None
+
             return Response(response_json, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
