@@ -114,6 +114,28 @@ def revalidate_nextjs_paths_sync(paths: list[str]) -> tuple[bool, str]:
         return False, f"Next.js revalidation request error: {exc}"
 
 
+def revalidate_all_nextjs_sync() -> tuple[bool, str]:
+    """
+    Revalidates the ENTIRE Next.js App Router ISR cache by calling
+    revalidatePath('/', 'layout') via /api/revalidate.
+    """
+    webhook_url = getattr(settings, "FRONTEND_REVALIDATE_URL", None)
+    secret_token = getattr(settings, "REVALIDATE_SECRET_TOKEN", None)
+    if not webhook_url or not secret_token:
+        return False, "Next.js revalidation not configured (FRONTEND_REVALIDATE_URL / REVALIDATE_SECRET_TOKEN missing)."
+    try:
+        resp = requests.post(
+            webhook_url,
+            json={"secret": secret_token, "path": "/", "type": "layout"},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            return True, "Revalidated ENTIRE Next.js ISR cache (path='/', type='layout')."
+        return False, f"Next.js full revalidation failed ({resp.status_code}): {resp.text[:300]}"
+    except requests.RequestException as exc:
+        return False, f"Next.js full revalidation request error: {exc}"
+
+
 @staff_member_required
 def cache_control_view(request):
     if request.method == "POST":
@@ -146,6 +168,13 @@ def cache_control_view(request):
                 urls = [f"https://gyanaangan.in{p}" for p in paths]
                 _purge_cloudflare_cache(urls)
 
+        elif action == "revalidate_nextjs_all":
+            ok, msg = revalidate_all_nextjs_sync()
+            if ok:
+                messages.success(request, msg)
+            else:
+                messages.error(request, msg)
+
         elif action == "revalidate_key_pages":
             ok, msg = revalidate_nextjs_paths_sync(KEY_SITE_PATHS)
             if ok:
@@ -162,7 +191,7 @@ def cache_control_view(request):
 
         elif action == "purge_everything":
             messages.success(request, clear_redis_cache("all"))
-            ok_next, msg_next = revalidate_nextjs_paths_sync(KEY_SITE_PATHS)
+            ok_next, msg_next = revalidate_all_nextjs_sync()
             (messages.success if ok_next else messages.warning)(request, msg_next)
             ok_cf, msg_cf = purge_cloudflare_everything()
             (messages.success if ok_cf else messages.warning)(request, msg_cf)

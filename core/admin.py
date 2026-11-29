@@ -537,3 +537,42 @@ class BannerAdmin(admin.ModelAdmin):
         banner.save()
         self.message_user(request, f"'{banner.title}' is now the primary banner.")
     set_as_primary.short_description = "Set as primary banner"
+
+
+# Expose Cache Control (/admin/cache-control/) directly in the Django Admin left sidebar & index
+_original_get_app_list = admin.site.get_app_list
+
+
+def _get_app_list_with_cache_control(request, app_label=None):
+    app_list = _original_get_app_list(request, app_label=app_label)
+    if not request.user.is_staff:
+        return app_list
+
+    cache_control_entry = {
+        "name": "Cache Control (Redis / Next.js / Cloudflare)",
+        "object_name": "CacheControl",
+        "admin_url": "/admin/cache-control/",
+        "view_only": True,
+        "perms": {"add": False, "change": False, "delete": False, "view": True},
+    }
+
+    for app in app_list:
+        if app.get("app_label") == "core":
+            if not any(m.get("object_name") == "CacheControl" for m in app.get("models", [])):
+                app["models"].append(cache_control_entry)
+            return app_list
+
+    if app_label is None or app_label == "core":
+        app_list.append(
+            {
+                "name": "Core",
+                "app_label": "core",
+                "app_url": "/admin/core/",
+                "has_module_perms": True,
+                "models": [cache_control_entry],
+            }
+        )
+    return app_list
+
+
+admin.site.get_app_list = _get_app_list_with_cache_control
