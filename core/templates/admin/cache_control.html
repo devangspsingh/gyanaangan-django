@@ -1,0 +1,92 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div style="max-width: 960px; margin: 0 auto;">
+  <p style="margin-bottom: 18px; color: #888;">
+    Manually flush <strong>Redis</strong>, trigger <strong>Next.js ISR revalidation</strong>, or purge <strong>Cloudflare Edge Cache</strong> on demand.
+  </p>
+
+  <!-- Status Bar -->
+  <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;">
+    <span style="padding: 6px 12px; border-radius: 6px; background: #1e3a2f; color: #6ee7b7; font-size: 13px;">
+      Redis: Configured
+    </span>
+    <span style="padding: 6px 12px; border-radius: 6px; background: {% if has_nextjs_revalidate %}#1e3a2f; color: #6ee7b7{% else %}#3f2a1d; color: #fbbf24{% endif %}; font-size: 13px;">
+      Next.js Revalidate: {% if has_nextjs_revalidate %}Configured ({{ nextjs_url }}){% else %}Not Configured{% endif %}
+    </span>
+    <span style="padding: 6px 12px; border-radius: 6px; background: {% if has_cloudflare %}#1e3a2f; color: #6ee7b7{% else %}#3f2a1d; color: #fbbf24{% endif %}; font-size: 13px;">
+      Cloudflare Purge: {% if has_cloudflare %}Configured{% else %}Not Configured{% endif %}
+    </span>
+  </div>
+
+  <!-- 1. One-Click Full Purge -->
+  <div class="module" style="padding: 18px; margin-bottom: 20px; border: 1px solid #b91c1c;">
+    <h2 style="margin-top: 0;">Purge All Caches (Redis + Key Next.js Pages + Cloudflare)</h2>
+    <p style="margin-bottom: 12px;">Flushes all Redis keys, revalidates main Next.js pages & sitemaps, and purges all Cloudflare edge cache.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="purge_everything">
+      <button type="submit" class="button" style="background: #dc2626; color: #fff; padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer;">
+        Purge Everything Now
+      </button>
+    </form>
+  </div>
+
+  <!-- 2. Redis Cache -->
+  <div class="module" style="padding: 18px; margin-bottom: 20px;">
+    <h2 style="margin-top: 0;">1. Redis Cache</h2>
+    <form method="post" style="margin-bottom: 14px;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="clear_redis_all">
+      <button type="submit" class="button default" style="padding: 7px 14px; cursor: pointer;">
+        Clear All Redis Cache
+      </button>
+    </form>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+      {% for prefix in cache_prefixes %}
+        <form method="post" style="display: inline;">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="clear_redis_prefix">
+          <input type="hidden" name="prefix" value="{{ prefix }}">
+          <button type="submit" class="button" style="padding: 5px 12px; cursor: pointer;">
+            Clear {{ prefix }}
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- 3. Next.js ISR + Cloudflare Specific Paths -->
+  <div class="module" style="padding: 18px; margin-bottom: 20px;">
+    <h2 style="margin-top: 0;">2. Revalidate Next.js ISR + Cloudflare (Specific Paths / URLs)</h2>
+    <p style="margin-bottom: 10px;">Enter one path or full URL per line (e.g. <code>/b-tech/cs/4th-yr/cryptography-and-network-security</code> or <code>https://gyanaangan.in/b-tech/cs/4th-yr/...</code>):</p>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="revalidate_paths">
+      <textarea name="paths" rows="5" style="width: 100%; font-family: monospace; padding: 8px; margin-bottom: 10px;" placeholder="/b-tech/cs/4th-yr/cryptography-and-network-security&#10;/b-tech/cs/4th-yr/cryptography-and-network-security/cns-dec-2025-pyq"></textarea>
+      <br>
+      <button type="submit" class="button default" style="padding: 7px 14px; cursor: pointer;">
+        Revalidate Paths
+      </button>
+    </form>
+    <form method="post" style="margin-top: 12px;">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="revalidate_key_pages">
+      <button type="submit" class="button" style="padding: 6px 12px; cursor: pointer;">
+        Revalidate Main Pages & Sitemaps
+      </button>
+    </form>
+  </div>
+
+  <!-- 4. Cloudflare Edge Cache -->
+  <div class="module" style="padding: 18px; margin-bottom: 20px;">
+    <h2 style="margin-top: 0;">3. Cloudflare Edge Cache</h2>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="purge_cloudflare_all">
+      <button type="submit" class="button" style="padding: 7px 14px; cursor: pointer;">
+        Purge All Cloudflare Edge Cache
+      </button>
+    </form>
+  </div>
+</div>
+{% endblock %}

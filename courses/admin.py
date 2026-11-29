@@ -215,22 +215,56 @@ make_published.short_description = _("Mark selected items as published")
 make_draft.short_description = _("Mark selected items as draft")
 
 
-def mark_as_semester_pyq(modeladmin, request, queryset):
+def _revalidate_resources_queryset(queryset):
+    """
+    Bumps Redis 'resources' cache and triggers Next.js ISR + Cloudflare edge
+    revalidation for all resources in the queryset and their parent subjects/special pages.
+    Required because QuerySet.update() does not fire Django post_save signals.
+    """
     from api.cache_utils import bump_cache_version
-    updated = queryset.update(resource_type=Resource.PYQ, exam_type=Resource.EXAM_TYPE_SEMESTER)
+    from api.sitemap_views import invalidate_sitemap_cache
+    from .signals import _get_special_page_paths_for_subject, trigger_paths_revalidation
+
     bump_cache_version("resources")
-    modeladmin.message_user(request, f"Marked {updated} resource(s) as Semester PYQ.")
+    invalidate_sitemap_cache("resources")
+
+    paths = {"/", "/resources", "/sitemap-resources.xml", "/sitemap.xml", "/sitemap-all.xml"}
+    seen_subjects = set()
+
+    for res in queryset.select_related("subject").only("id", "slug", "subject__id", "subject__slug"):
+        if res.slug:
+            paths.add(f"/resources/{res.slug}")
+        if res.subject and res.subject.slug:
+            paths.add(f"/subjects/{res.subject.slug}")
+            paths.update(_get_special_page_paths_for_subject(res.subject, res.slug))
+            seen_subjects.add(res.subject.pk)
+
+    trigger_paths_revalidation(paths)
+
+
+def mark_as_semester_pyq(modeladmin, request, queryset):
+    res_ids = list(queryset.values_list("id", flat=True))
+    updated = queryset.update(resource_type=Resource.PYQ, exam_type=Resource.EXAM_TYPE_SEMESTER)
+    _revalidate_resources_queryset(Resource.objects.filter(id__in=res_ids))
+    modeladmin.message_user(request, f"Marked {updated} resource(s) as Semester PYQ and revalidated Redis + Next.js + Cloudflare caches.")
 
 
 def mark_as_sessional_pyq(modeladmin, request, queryset):
-    from api.cache_utils import bump_cache_version
+    res_ids = list(queryset.values_list("id", flat=True))
     updated = queryset.update(resource_type=Resource.PYQ, exam_type=Resource.EXAM_TYPE_SESSIONAL)
-    bump_cache_version("resources")
-    modeladmin.message_user(request, f"Marked {updated} resource(s) as Sessional PYQ.")
+    _revalidate_resources_queryset(Resource.objects.filter(id__in=res_ids))
+    modeladmin.message_user(request, f"Marked {updated} resource(s) as Sessional PYQ and revalidated Redis + Next.js + Cloudflare caches.")
+
+
+def revalidate_selected_resources(modeladmin, request, queryset):
+    count = queryset.count()
+    _revalidate_resources_queryset(queryset)
+    modeladmin.message_user(request, f"Revalidated Redis + Next.js ISR + Cloudflare cache for {count} resource(s) and their subject pages.")
 
 
 mark_as_semester_pyq.short_description = _("Mark selected as Semester PYQ")
 mark_as_sessional_pyq.short_description = _("Mark selected as Sessional PYQ")
+revalidate_selected_resources.short_description = _("Revalidate Cache (Redis + Next.js + Cloudflare)")
 
 
 class BaseModelAdmin(admin.ModelAdmin):
@@ -368,6 +402,7 @@ class ResourceAdmin(BaseModelAdmin):
         make_draft,
         mark_as_semester_pyq,
         mark_as_sessional_pyq,
+        revalidate_selected_resources,
         assign_credit_to_resources,
         # add_pdf_watermark,  # Add text watermark action
         # add_logo_watermark,  # Add logo watermark action

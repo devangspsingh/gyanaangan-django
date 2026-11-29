@@ -11,10 +11,12 @@ from mcp_server.views import (
     AutoApproveAuthorizationView,
     mcp_http_view,
 )
+from core.cache_control import cache_control_view
 
 
 urlpatterns = (
     [
+        path("admin/cache-control/", cache_control_view, name="admin_cache_control"),
         path("admin/", admin.site.urls, name="admin"),
         path("o/authorize/", AutoApproveAuthorizationView.as_view(), name="authorize"),
         path("o/authorize", AutoApproveAuthorizationView.as_view()),
