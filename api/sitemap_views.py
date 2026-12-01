@@ -48,6 +48,7 @@ class SitemapBlogsView(APIView):
                 .values("slug", "updated_at", "publish_date")
                 .order_by("-updated_at")
             )
+            _apply_lastmod_floor(posts, "blogs")
             cache.set(cache_key, posts, CACHE_TIMEOUT)
             return Response(posts)
         except Exception as e:
@@ -74,6 +75,7 @@ class SitemapResourcesView(APIView):
                 .values("slug", "updated_at")
                 .order_by("-updated_at")
             )
+            _apply_lastmod_floor(resources, "resources")
             cache.set(cache_key, resources, CACHE_TIMEOUT)
             return Response(resources)
         except Exception as e:
@@ -100,6 +102,7 @@ class SitemapSubjectsView(APIView):
                 .values("slug", "updated_at")
                 .order_by("name")
             )
+            _apply_lastmod_floor(subjects, "subjects")
             cache.set(cache_key, subjects, CACHE_TIMEOUT)
             return Response(subjects)
         except Exception as e:
@@ -137,6 +140,7 @@ class SitemapCoursesView(APIView):
                     "streams": streams_data,
                 })
 
+            _apply_lastmod_floor(results, "courses")
             cache.set(cache_key, results, CACHE_TIMEOUT)
             return Response(results)
         except Exception as e:
@@ -188,10 +192,15 @@ class SitemapAllView(APIView):
                     "streams": streams_data,
                 })
 
-            latest_blogs = blogs[0]["updated_at"] if blogs else None
-            latest_resources = resources[0]["updated_at"] if resources else None
-            latest_subjects = subjects[0]["updated_at"] if subjects else None
-            latest_courses = courses[0]["updated_at"] if courses else None
+            _apply_lastmod_floor(blogs, "blogs")
+            _apply_lastmod_floor(resources, "resources")
+            _apply_lastmod_floor(subjects, "subjects")
+            _apply_lastmod_floor(courses, "courses")
+
+            latest_blogs = max((b["updated_at"] for b in blogs if b.get("updated_at")), default=None)
+            latest_resources = max((r["updated_at"] for r in resources if r.get("updated_at")), default=None)
+            latest_subjects = max((s["updated_at"] for s in subjects if s.get("updated_at")), default=None)
+            latest_courses = max((c["updated_at"] for c in courses if c.get("updated_at")), default=None)
 
             payload = {
                 "blogs": blogs,

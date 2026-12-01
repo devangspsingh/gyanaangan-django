@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.shortcuts import redirect, render
 
 from api.cache_utils import bump_cache_version
-from api.sitemap_views import invalidate_sitemap_cache
+from api.sitemap_views import invalidate_sitemap_cache, set_sitemap_lastmod_floor
 from courses.signals import _send_frontend_revalidation, _purge_cloudflare_cache
 
 logger = logging.getLogger(__name__)
@@ -181,6 +181,25 @@ def cache_control_view(request):
                 messages.success(request, msg)
             else:
                 messages.error(request, msg)
+
+        elif action == "bump_sitemap_lastmod":
+            scope = request.POST.get("scope", "resources_subjects")
+            sections = ["all"] if scope == "all" else ["resources", "subjects"]
+            ts = set_sitemap_lastmod_floor(sections=sections)
+            sitemap_paths = [
+                "/sitemap.xml",
+                "/sitemap-all.xml",
+                "/sitemap-resources.xml",
+                "/sitemap-subjects.xml",
+                "/sitemap-courses.xml",
+                "/sitemap-blogs.xml",
+            ]
+            ok, msg = revalidate_nextjs_paths_sync(sitemap_paths)
+            _purge_cloudflare_cache([f"https://gyanaangan.in{p}" for p in sitemap_paths])
+            messages.success(
+                request,
+                f"Bumped sitemap <lastmod> for {', '.join(sections)} to {ts} (UI timestamps unchanged). {msg}",
+            )
 
         elif action == "purge_cloudflare_all":
             ok, msg = purge_cloudflare_everything()
