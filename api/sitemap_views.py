@@ -1,5 +1,7 @@
 import logging
 from django.core.cache import cache
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
@@ -10,6 +12,54 @@ from courses.models import Course, Subject, Resource
 logger = logging.getLogger(__name__)
 
 CACHE_TIMEOUT = 1800  # 30 minutes
+
+
+def get_sitemap_lastmod_floor(section: str):
+    """
+    Returns an optional minimum <lastmod> timestamp stored in Redis for a sitemap section.
+    Allows signaling Google to re-index pages with today's date without altering
+    Resource/Subject `updated_at` timestamps displayed in the UI.
+    """
+    try:
+        candidates = [
+            cache.get(f"sitemap:lastmod_floor:{section}"),
+            cache.get("sitemap:lastmod_floor:all"),
+        ]
+        parsed = []
+        for val in candidates:
+            if not val:
+                continue
+            dt = parse_datetime(val) if isinstance(val, str) else val
+            if dt:
+                parsed.append(dt)
+        return max(parsed) if parsed else None
+    except Exception as e:
+        logger.warning("Could not read sitemap lastmod floor for %s: %s", section, e)
+        return None
+
+
+def set_sitemap_lastmod_floor(sections=None, dt=None):
+    """
+    Sets the minimum <lastmod> timestamp in Redis for the given sitemap section(s)
+    (defaults to 'resources' and 'subjects') and invalidates cached sitemap JSON.
+    """
+    ts = (dt or timezone.now()).isoformat()
+    target_sections = sections or ["resources", "subjects"]
+    for sec in target_sections:
+        cache.set(f"sitemap:lastmod_floor:{sec}", ts, timeout=None)
+        invalidate_sitemap_cache(sec if sec != "all" else None)
+    return ts
+
+
+def _apply_lastmod_floor(items, section: str, field: str = "updated_at"):
+    floor = get_sitemap_lastmod_floor(section)
+    if not floor:
+        return items
+    for item in items:
+        current = item.get(field)
+        if current is None or current < floor:
+            item[field] = floor
+    return items
 
 
 def invalidate_sitemap_cache(section=None):
