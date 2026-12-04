@@ -11,23 +11,33 @@ from .tasks import sync_analytics_task
 
 @admin.register(Visitor)
 class VisitorAdmin(admin.ModelAdmin):
-    list_display = ('visitor_id', 'access_status', 'ip_address', 'device_type', 'os', 'browser','first_seen', 'last_seen')
+    list_display = ('visitor_id', 'access_status', 'ip_address', 'device_type', 'os', 'browser', 'first_seen', 'last_seen')
     list_editable = ('access_status',)
     search_fields = ('visitor_id', 'ip_address', 'user_agent')
     readonly_fields = ('id', 'first_seen', 'last_seen', 'device_brand', 'device_model', 'os_version')
     list_filter = ('access_status',)
+    list_per_page = 50
+    show_full_result_count = False
 
 @admin.register(UserVisitor)
 class UserVisitorAdmin(admin.ModelAdmin):
     list_display = ('user', 'visitor', 'last_used_at')
+    list_select_related = ('user', 'visitor')
+    raw_id_fields = ('user', 'visitor')
     search_fields = ('user__email', 'visitor__visitor_id')
+    list_per_page = 50
+    show_full_result_count = False
 
 @admin.register(Session)
 class SessionAdmin(admin.ModelAdmin):
     list_display = ('id', 'visitor', 'user', 'start_time', 'last_activity', 'is_active', 'duration_seconds')
+    list_select_related = ('visitor', 'user')
+    raw_id_fields = ('visitor', 'user')
     list_filter = ('is_active', 'start_time')
     search_fields = ('visitor__visitor_id', 'user__email', 'user__username')
     readonly_fields = ('id', 'start_time', 'last_activity')
+    list_per_page = 50
+    show_full_result_count = False
 
     def duration_seconds(self, obj):
         return f"{obj.duration:.2f}s"
@@ -35,17 +45,21 @@ class SessionAdmin(admin.ModelAdmin):
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
     list_display = ('event_type', 'url', 'get_user', 'get_ip', 'is_processed', 'timestamp')
+    list_select_related = ('session', 'session__user', 'session__visitor')
+    raw_id_fields = ('session',)
     list_filter = ('is_processed', 'event_type', 'timestamp')
     search_fields = ('url', 'target_resource', 'session__user__username', 'session__visitor__ip_address', 'session__visitor__visitor_id')
     readonly_fields = ('id', 'timestamp')
+    list_per_page = 50
+    show_full_result_count = False
 
     def get_user(self, obj):
-        return obj.session.user
+        return obj.session.user if obj.session_id else None
     get_user.short_description = 'User'
     get_user.admin_order_field = 'session__user'
 
     def get_ip(self, obj):
-        return obj.session.visitor.ip_address
+        return obj.session.visitor.ip_address if obj.session_id and obj.session.visitor_id else None
     get_ip.short_description = 'IP Address'
     get_ip.admin_order_field = 'session__visitor__ip_address'
 
