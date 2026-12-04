@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 from django.contrib import admin, messages
 from django.db.models import Count, Q, Case, When, Value, IntegerField
 from django.shortcuts import redirect
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from .models import Visitor, Session, Event, UserVisitor, BlogAnalytics, ResourceAnalytics
@@ -37,9 +37,27 @@ class SessionAdmin(admin.ModelAdmin):
     raw_id_fields = ('visitor', 'user')
     list_filter = ('is_active', 'start_time')
     search_fields = ('visitor__visitor_id', 'user__email', 'user__username')
-    readonly_fields = ('id', 'start_time', 'last_activity')
+    fields = ('id', 'user_link', 'visitor_link', 'referrer', 'is_active', 'start_time', 'last_activity', 'duration_seconds')
+    readonly_fields = ('id', 'user_link', 'visitor_link', 'referrer', 'start_time', 'last_activity', 'duration_seconds')
     list_per_page = 50
     show_full_result_count = False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('visitor', 'user')
+
+    def user_link(self, obj):
+        if not obj.user_id:
+            return 'Anonymous'
+        url = reverse(f'admin:{obj.user._meta.app_label}_{obj.user._meta.model_name}_change', args=[obj.user_id])
+        return format_html('<a href="{}">{}</a>', url, obj.user)
+    user_link.short_description = 'User'
+
+    def visitor_link(self, obj):
+        if not obj.visitor_id:
+            return '-'
+        url = reverse('admin:tracking_visitor_change', args=[obj.visitor_id])
+        return format_html('<a href="{}">{}</a>', url, obj.visitor)
+    visitor_link.short_description = 'Visitor'
 
     def duration_seconds(self, obj):
         return f"{obj.duration:.2f}s"
@@ -51,8 +69,8 @@ class EventAdmin(admin.ModelAdmin):
     raw_id_fields = ('session',)
     list_filter = ('is_processed', 'event_type', 'timestamp')
     search_fields = ('url', 'target_resource', 'session__user__username', 'session__visitor__ip_address', 'session__visitor__visitor_id')
-    fields = ('id', 'event_type', 'session_id_display', 'get_user', 'get_ip', 'url', 'target_resource', 'is_processed', 'timestamp', 'formatted_metadata')
-    readonly_fields = ('id', 'event_type', 'session_id_display', 'get_user', 'get_ip', 'url', 'target_resource', 'is_processed', 'timestamp', 'formatted_metadata')
+    fields = ('id', 'event_type', 'get_user_link', 'session_link', 'get_ip', 'url', 'target_resource', 'is_processed', 'timestamp', 'formatted_metadata')
+    readonly_fields = ('id', 'event_type', 'get_user_link', 'session_link', 'get_ip', 'url', 'target_resource', 'is_processed', 'timestamp', 'formatted_metadata')
     list_per_page = 50
     show_full_result_count = False
 
@@ -65,9 +83,20 @@ class EventAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         return False
 
-    def session_id_display(self, obj):
-        return str(obj.session_id) if obj.session_id else '-'
-    session_id_display.short_description = 'Session ID'
+    def get_user_link(self, obj):
+        if not obj.session_id or not obj.session.user_id:
+            return 'Anonymous'
+        user = obj.session.user
+        url = reverse(f'admin:{user._meta.app_label}_{user._meta.model_name}_change', args=[user.pk])
+        return format_html('<a href="{}">{}</a>', url, user)
+    get_user_link.short_description = 'User'
+
+    def session_link(self, obj):
+        if not obj.session_id:
+            return '-'
+        url = reverse('admin:tracking_session_change', args=[obj.session_id])
+        return format_html('<a href="{}">{}</a>', url, obj.session_id)
+    session_link.short_description = 'Session'
 
     def formatted_metadata(self, obj):
         if not obj.metadata:
@@ -85,9 +114,6 @@ class EventAdmin(admin.ModelAdmin):
         return obj.session.visitor.ip_address if obj.session_id and obj.session.visitor_id else None
     get_ip.short_description = 'IP Address'
     get_ip.admin_order_field = 'session__visitor__ip_address'
-
-    def session_link(self, obj):
-        return obj.session
 
 
 @admin.register(BlogAnalytics)
