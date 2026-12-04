@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from urllib.parse import urlparse
 from django.contrib import admin, messages
@@ -5,6 +6,7 @@ from django.db.models import Count, Q, Case, When, Value, IntegerField
 from django.shortcuts import redirect
 from django.urls import path
 from django.utils import timezone
+from django.utils.html import format_html
 from .models import Visitor, Session, Event, UserVisitor, BlogAnalytics, ResourceAnalytics
 from .sync_service import sync_tracking_analytics
 from .tasks import sync_analytics_task
@@ -49,9 +51,30 @@ class EventAdmin(admin.ModelAdmin):
     raw_id_fields = ('session',)
     list_filter = ('is_processed', 'event_type', 'timestamp')
     search_fields = ('url', 'target_resource', 'session__user__username', 'session__visitor__ip_address', 'session__visitor__visitor_id')
-    readonly_fields = ('id', 'timestamp')
+    fields = ('id', 'event_type', 'session_id_display', 'get_user', 'get_ip', 'url', 'target_resource', 'is_processed', 'timestamp', 'formatted_metadata')
+    readonly_fields = ('id', 'event_type', 'session_id_display', 'get_user', 'get_ip', 'url', 'target_resource', 'is_processed', 'timestamp', 'formatted_metadata')
     list_per_page = 50
     show_full_result_count = False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('session', 'session__user', 'session__visitor')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def session_id_display(self, obj):
+        return str(obj.session_id) if obj.session_id else '-'
+    session_id_display.short_description = 'Session ID'
+
+    def formatted_metadata(self, obj):
+        if not obj.metadata:
+            return '-'
+        pretty = json.dumps(obj.metadata, indent=2, ensure_ascii=False)
+        return format_html('<pre style="white-space: pre-wrap; margin: 0;">{}</pre>', pretty)
+    formatted_metadata.short_description = 'Metadata'
 
     def get_user(self, obj):
         return obj.session.user if obj.session_id else None
